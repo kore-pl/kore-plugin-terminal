@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-05)
 
 - fix(terminal): 子 shell 从专属 home 目录启动并显式重建身份变量——不再继承 kored 的 `HOME=/root` / `USER=root`（`bash -l` 读 `/root/.bash_profile` 报「权限不够」），cwd 也不再是插件内部状态目录；home 取 `<KORE_STATE_DIR>/home`（缺省 `/tmp/kore-terminal-<uid>/home`，0700，创建失败即报错）
 
