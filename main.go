@@ -47,6 +47,7 @@ func run(logger *slog.Logger) error {
 		IdleTimeout: cfg.idleTimeout,
 		Shell:       cfg.defaultShell,
 		ReplayBytes: cfg.replayBytes,
+		HomeDir:     cfg.homeDir,
 		History:     cfg.history,
 	})
 	defer manager.CloseAll()

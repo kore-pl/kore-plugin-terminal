@@ -90,7 +90,7 @@ func (m *Manager) Create(ctx context.Context, clientID, shell string, cols, rows
 		}
 		return Info{}, fmt.Errorf("%w: 打开 PTY: %v", ErrIO, err)
 	}
-	session, err := startSession(id, owner, shellPath, pair, cols, rows, m.opts.ReplayBytes, m.now())
+	session, err := startSession(id, owner, shellPath, m.opts.HomeDir, pair, cols, rows, m.opts.ReplayBytes, m.now())
 	if err != nil {
 		m.mu.Unlock()
 		closeSessions(expired)

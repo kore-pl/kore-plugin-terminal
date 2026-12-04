@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,16 +57,33 @@ type Session struct {
 }
 
 // startSession 启动登录 shell 并接管 PTY master。
-func startSession(id, owner, shellPath string, pair ptyPair, cols, rows, replayBytes int, now time.Time) (*Session, error) {
+//
+// 子 shell 的 cwd 必须是专属 home 目录，不能是插件进程继承的 KORE_STATE_DIR/plugins/terminal
+// （那只是插件内部状态目录，不是用户工作目录）。home 不存在或创建失败一律报错，绝不静默回退。
+func startSession(id, owner, shellPath, home string, pair ptyPair, cols, rows, replayBytes int, now time.Time) (*Session, error) {
 	if err := setWinsize(pair.masterFD, cols, rows); err != nil {
 		pair.close()
 		return nil, fmt.Errorf("%w: 设置窗口大小: %v", ErrIO, err)
+	}
+	if strings.TrimSpace(home) == "" {
+		pair.close()
+		return nil, fmt.Errorf("%w: 子 shell home 目录未配置", ErrIO)
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		pair.close()
+		return nil, fmt.Errorf("%w: 创建 home 目录 %s: %v", ErrIO, home, err)
+	}
+	info, err := os.Stat(home)
+	if err != nil || !info.IsDir() {
+		pair.close()
+		return nil, fmt.Errorf("%w: home 目录不可用 %s", ErrIO, home)
 	}
 	cmd := exec.Command(shellPath, shellArgs(shellPath)...)
 	cmd.Stdin = pair.slave
 	cmd.Stdout = pair.slave
 	cmd.Stderr = pair.slave
-	cmd.Env = childEnv(id, cols, rows)
+	cmd.Dir = home
+	cmd.Env = childEnv(id, home, currentUser(), shellPath, cols, rows)
 	// Setsid 新建会话，Setctty 把 stdin（从端）设为控制终端；此后子进程组号 = pid。
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err := cmd.Start(); err != nil {
@@ -83,16 +101,41 @@ func startSession(id, owner, shellPath string, pair ptyPair, cols, rows, replayB
 	return session, nil
 }
 
-// childEnv 构造子 shell 环境：剔除协议 token，补终端相关变量。
-func childEnv(id string, cols, rows int) []string {
-	env := make([]string, 0, len(os.Environ())+4)
+// currentUser 返回子 shell 应使用的用户名：插件进程的实际用户，且永不回退成 root。
+//
+// kored 由 systemd 以 User=root 启动，插件进程却被 supervisor 降权到 kore-terminal；
+// 若把继承来的 root 身份透给子 shell，登录 shell 就会去读无权访问的 /root 文件。
+func currentUser() string {
+	if u, err := user.Current(); err == nil && u.Username != "" && u.Username != "root" {
+		return u.Username
+	}
+	return fmt.Sprintf("uid-%d", os.Getuid())
+}
+
+// childEnv 构造子 shell 环境：显式重建身份变量，剔除协议 token，补终端相关变量。
+//
+// HOME/USER/LOGNAME/SHELL/PWD 不能直接透传（见 currentUser 注释）：它们必须指向
+// 专属 home、当前非 root 用户与实际启动的 shell，且与 cmd.Dir 保持一致。
+// 其它 KORE_* 变量维持原样透传，只剔除插件与内核之间的凭据 KORE_PLUGIN_TOKEN。
+func childEnv(id, home, user, shellPath string, cols, rows int) []string {
+	env := make([]string, 0, len(os.Environ())+10)
 	for _, item := range os.Environ() {
-		if strings.HasPrefix(item, "KORE_PLUGIN_TOKEN=") {
-			continue // token 是插件与内核之间的凭据，不进入交互式 shell
+		if strings.HasPrefix(item, "KORE_PLUGIN_TOKEN=") ||
+			strings.HasPrefix(item, "HOME=") ||
+			strings.HasPrefix(item, "USER=") ||
+			strings.HasPrefix(item, "LOGNAME=") ||
+			strings.HasPrefix(item, "SHELL=") ||
+			strings.HasPrefix(item, "PWD=") {
+			continue
 		}
 		env = append(env, item)
 	}
 	return append(env,
+		"HOME="+home,
+		"USER="+user,
+		"LOGNAME="+user,
+		"SHELL="+shellPath,
+		"PWD="+home,
 		"TERM=xterm-256color",
 		"KORE_TERMINAL_SESSION="+id,
 		"COLUMNS="+strconv.Itoa(cols),

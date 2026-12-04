@@ -91,6 +91,9 @@ type Options struct {
 	Shell string
 	// ReplayBytes 是重连补读窗口字节数，默认 64 KiB、硬上限 4 MiB。
 	ReplayBytes int
+	// HomeDir 是子 shell 的专属 home 目录，同时作为其 cwd（cmd.Dir）。
+	// 不能用插件状态目录或 /root；缺省时取 /tmp/kore-terminal-home-<uid>。
+	HomeDir string
 	// History 是命令历史存储配置；Dir 为空（或 Disabled）时不落盘、不记录。
 	History HistoryOptions
 }
@@ -168,6 +171,9 @@ func normalizeOptions(opts Options) Options {
 	}
 	if opts.ReplayBytes > MaxReplayBytes {
 		opts.ReplayBytes = MaxReplayBytes
+	}
+	if strings.TrimSpace(opts.HomeDir) == "" {
+		opts.HomeDir = filepath.Join(os.TempDir(), fmt.Sprintf("kore-terminal-home-%d", os.Getuid()))
 	}
 	opts.History = normalizeHistoryOptions(opts.History)
 	return opts

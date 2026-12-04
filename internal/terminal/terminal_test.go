@@ -299,3 +299,101 @@ func TestCloseAll(t *testing.T) {
 		t.Fatalf("CloseAll 后仍有会话: %+v", listed)
 	}
 }
+
+// envValue 取 env 列表中指定 key 的值（重复时取最后一个，与 exec 环境覆盖语义一致）。
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	value := ""
+	for _, item := range env {
+		if strings.HasPrefix(item, prefix) {
+			value = strings.TrimPrefix(item, prefix)
+		}
+	}
+	return value
+}
+
+// TestChildEnvRebuildsIdentity 断言身份变量被显式重建，不继承 systemd root 父进程的值。
+func TestChildEnvRebuildsIdentity(t *testing.T) {
+	t.Setenv("HOME", "/root")
+	t.Setenv("USER", "root")
+	t.Setenv("LOGNAME", "root")
+	t.Setenv("SHELL", "/bin/root-shell")
+	t.Setenv("PWD", "/root")
+	t.Setenv("KORE_PLUGIN_TOKEN", "must-not-leak")
+	t.Setenv("KORE_TERMINAL_EXTRA", "keep-me")
+
+	home := t.TempDir()
+	env := childEnv("t-test", home, "kore-terminal", "/bin/bash", 80, 24)
+	want := map[string]string{
+		"HOME":                  home,
+		"PWD":                   home,
+		"USER":                  "kore-terminal",
+		"LOGNAME":               "kore-terminal",
+		"SHELL":                 "/bin/bash",
+		"KORE_TERMINAL_SESSION": "t-test",
+		"KORE_TERMINAL_EXTRA":   "keep-me", // 其它 KORE_* 维持现状透传
+	}
+	for key, value := range want {
+		if got := envValue(env, key); got != value {
+			t.Errorf("%s=%q，期望 %q", key, got, value)
+		}
+	}
+	for _, key := range []string{"HOME", "USER", "LOGNAME", "SHELL", "PWD"} {
+		if got := envValue(env, key); got == "/root" || got == "/bin/root-shell" {
+			t.Errorf("%s 仍是继承的 root 值 %q", key, got)
+		}
+	}
+	if got := envValue(env, "KORE_PLUGIN_TOKEN"); got != "" {
+		t.Errorf("KORE_PLUGIN_TOKEN 未剔除: %q", got)
+	}
+}
+
+// TestChildShellUsesDedicatedHome 真起 PTY，验证子 shell 的 HOME≠/root、
+// PWD==cmd.Dir、USER/LOGNAME 非 root，即使父进程环境被投毒成 root 也一样。
+func TestChildShellUsesDedicatedHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", "/root")
+	t.Setenv("USER", "root")
+	t.Setenv("LOGNAME", "root")
+	t.Setenv("SHELL", "/bin/root-shell")
+	t.Setenv("PWD", "/root")
+	t.Setenv("KORE_PLUGIN_TOKEN", "must-not-leak")
+
+	manager := newTestManager(t, Options{HomeDir: home})
+	info, err := manager.Create(context.Background(), "", "", 80, 24)
+	if err != nil {
+		t.Fatalf("create 失败: %v", err)
+	}
+	// 标记用 %s 在运行时拼出：tty 回显的是命令原文（KORE_%s_DONE），不会误命中。
+	probe := "printf 'KORE_%s_DONE|%s|%s|%s|%s|%s\\n' OK \"$HOME\" \"$PWD\" \"$USER\" \"$LOGNAME\" \"${KORE_PLUGIN_TOKEN-unset}\"\n"
+	if _, err := manager.Write(context.Background(), "", info.SessionID, []byte(probe)); err != nil {
+		t.Fatalf("write 探针失败: %v", err)
+	}
+	out := waitContains(t, manager, info.SessionID, "KORE_OK_DONE|", 5*time.Second)
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw) // 去掉 PTY 的 \r 与行首尾空白
+		at := strings.Index(line, "KORE_OK_DONE|")
+		if at < 0 {
+			continue
+		}
+		fields := strings.Split(line[at+len("KORE_OK_DONE|"):], "|")
+		if len(fields) != 5 {
+			t.Fatalf("探针输出字段数=%d: %q", len(fields), line)
+		}
+		gotHome, gotPWD, gotUser, gotLogname, gotToken := fields[0], fields[1], fields[2], fields[3], fields[4]
+		if gotHome != home {
+			t.Errorf("子 shell HOME=%q，期望专属 home %q", gotHome, home)
+		}
+		if gotPWD != home {
+			t.Errorf("子 shell PWD=%q，期望 cmd.Dir=%q", gotPWD, home)
+		}
+		if gotUser == "root" || gotLogname == "root" {
+			t.Errorf("子 shell 身份仍是 root: USER=%q LOGNAME=%q", gotUser, gotLogname)
+		}
+		if gotToken != "unset" {
+			t.Errorf("子 shell 泄漏 KORE_PLUGIN_TOKEN=%q", gotToken)
+		}
+		return
+	}
+	t.Fatalf("未读到身份探针输出: %q", out)
+}

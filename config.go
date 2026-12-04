@@ -50,6 +50,7 @@ type config struct {
 	idleTimeout  time.Duration
 	defaultShell string
 	replayBytes  int
+	homeDir      string
 	historyDir   string
 	history      terminal.HistoryOptions
 }
@@ -84,7 +85,31 @@ func loadConfig() (config, error) {
 	if cfg.socket == "" {
 		return config{}, fmt.Errorf("缺少环境变量 KORE_PLUGIN_SOCK")
 	}
+	homeDir, err := loadHomeDir()
+	if err != nil {
+		return config{}, err
+	}
+	cfg.homeDir = homeDir
 	return cfg, nil
+}
+
+// loadHomeDir 解析并创建终端子 shell 的专属 home 目录（也是其 cwd）。
+//
+// 绝不能用 /root：kored 由 systemd 以 User=root 启动，插件进程却被 supervisor 降权到
+// kore-terminal（uid=993）。若子 shell 继承 HOME=/root，`bash -l` 读 /root/.bash_profile
+// 会被拒（"权限不够"）。插件内部状态目录同样不适合当 cwd。因此固定用
+// <KORE_STATE_DIR>/home；KORE_STATE_DIR 缺省时退回 /tmp/kore-terminal-<uid>。
+// 目录必须真实创建成功（0700），失败即报错，不静默回退到任何别的路径。
+func loadHomeDir() (string, error) {
+	stateDir := strings.TrimSpace(os.Getenv("KORE_STATE_DIR"))
+	if stateDir == "" {
+		stateDir = filepath.Join("/tmp", fmt.Sprintf("kore-terminal-%d", os.Getuid()))
+	}
+	home := filepath.Join(stateDir, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return "", fmt.Errorf("创建终端 home 目录 %s: %w", home, err)
+	}
+	return home, nil
 }
 
 // loadHistoryOptions 组装命令历史配置：KORE_STATE_DIR 缺省或显式 off 时停用（不落盘）。

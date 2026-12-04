@@ -149,6 +149,7 @@ kore 的 Web 终端插件（生产级）：每个会话是一个**真实 PTY + �
   一刀，最后关 master fd；插件收到 `kore.shutdown` / 连接断开时同样关闭全部会话。
 - **不记录输入到日志**：日志只记会话 id 与字节数；历史是显式的、可清理的状态文件。
 - **token 隔离**：子 shell 的环境变量里剔除 `KORE_PLUGIN_TOKEN`，避免协议凭据泄漏进终端。
+- **专属 home 目录**：子 shell 不再继承 kored（systemd `User=root`）的 `HOME=/root` / `USER=root`，而是从 `<KORE_STATE_DIR>/home`（缺省 `/tmp/kore-terminal-<uid>/home`，0700，创建失败即报错）启动；`HOME`/`PWD`/`USER`/`LOGNAME`/`SHELL` 显式重建，`PWD` 与 cwd（`cmd.Dir`）一致。这样 `bash -l` 不会去读无权访问的 `/root/.bash_profile`，cwd 也不再是插件内部状态目录。
 - **容量边界**：单次读 1 MiB（`max_bytes` 缺省 64 KiB）、单次写 1 MiB、窗口 1..1000、
   每个请求 5s 预算；超限回 `E_INVALID`。
 - **shell 校验**：`shell` 必须是存在的可执行文件绝对路径；`bash/sh/dash/zsh/ksh/mksh/fish`
