@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.2.4] - 2026-12-24
+
+- 抬 `requires_kore` 上界至 `<0.3.0`，兼容内核 0.2.0；按 RELEASE.md §1 因 `info.json` 改变 dist sha 做 patch bump
+
 ## 0.2.3 (2026-12-05)
 
 - fix(terminal): 子 shell 从专属 home 目录启动并显式重建身份变量——不再继承 kored 的 `HOME=/root` / `USER=root`（`bash -l` 读 `/root/.bash_profile` 报「权限不够」），cwd 也不再是插件内部状态目录；home 取 `<KORE_STATE_DIR>/home`（缺省 `/tmp/kore-terminal-<uid>/home`，0700，创建失败即报错）

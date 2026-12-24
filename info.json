@@ -1,7 +1,7 @@
 {
   "id": "terminal",
   "name": "Web 终端插件",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "protocol": "kore.plugin.v1",
   "lifecycle": "resident",
   "depth_level": "production",
@@ -19,10 +19,10 @@
     "terminal.history.clear": "system:admin"
   },
   "triggers": [],
-  "requires_kore": ">=0.1.0 <0.2.0",
+  "requires_kore": ">=0.1.0 <0.3.0",
   "resources": {"memory_mb": 12, "cpu_quota": "25%", "pids_max": 64},
   "depends_on": [],
   "conflicts": [],
   "scenario_tags": ["ops"],
-  "size_bytes": 1532563
+  "size_bytes": 1563320
 }
